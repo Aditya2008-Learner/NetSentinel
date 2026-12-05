@@ -1108,3 +1108,47 @@ def test_auth_login_invalid_password():
     response = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'wrongpassword'})
     assert response.status_code == 401
     assert 'Invalid email or password' in response.json()['detail']
+
+
+def test_session_token_issued_on_login():
+    """Login endpoint must return a valid ns_tok_ session token."""
+    response = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'admin123'})
+    assert response.status_code == 200
+    data = response.json()
+    token = data.get('token')
+    assert token is not None
+    assert token.startswith('ns_tok_')
+    # Verify it is a valid format: ns_tok_ + 32 hex chars
+    hex_part = token[7:]  # Remove ns_tok_ prefix
+    assert len(hex_part) == 32, f"Expected 32 hex chars, got {len(hex_part)}"
+    int(hex_part, 16)  # Will raise if not valid hex
+
+
+def test_billing_requires_auth():
+    """Billing upgrade endpoint must return 401 without valid session."""
+    response = client.post('/api/billing/upgrade', data={'org_id': 'ORG-DEFAULT', 'tier': 'Pro'})
+    assert response.status_code == 401
+
+
+def test_webhooks_requires_auth():
+    """Webhooks endpoints must return 401 without valid session."""
+    response = client.get('/api/webhooks/ORG-DEFAULT')
+    assert response.status_code == 401
+
+
+def test_billing_with_valid_token():
+    """Billing upgrade must succeed with valid session token."""
+    # First login
+    login_res = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'admin123'})
+    token = login_res.json()['token']
+    
+    # Then upgrade
+    response = client.post(
+        '/api/billing/upgrade',
+        data={'org_id': 'ORG-DEFAULT', 'tier': 'Pro'},
+        headers={'Authorization': f'Bearer {token}'}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data['success'] is True
+    assert data['tier'] == 'Pro'

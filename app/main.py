@@ -5,17 +5,27 @@ Network Intelligence. Threat Detection. Digital Forensics.
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import io
 import json
 import logging
 import os
 import pathlib
+import secrets
 import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Annotated
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, Depends, Header
+from fastapi import status
+
+# In-memory session store (replace with Redis in production)
+# Maps token -> {user_id, email, org_id, role, created_at}
+SESSION_STORE: dict = {}
+SESSION_EXPIRY_SECONDS = 3600 * 24  # 24 hours
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -1878,6 +1888,61 @@ def _verify_password(password: str, stored: str) -> bool:
     except Exception:
         return False
 
+
+def validate_session(token: str) -> dict:
+    """Validate session token and return user info. Raises 401 if invalid."""
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    session = SESSION_STORE.get(token)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    # Check expiry
+    created_at = session.get("created_at", 0)
+    if time.time() - created_at > SESSION_EXPIRY_SECONDS:
+        del SESSION_STORE[token]
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    return session
+
+
+async def get_current_user(request: Request, authorization: str = Header(None)):
+    """Extract and validate session token from Authorization header."""
+    if not authorization:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required - missing Authorization header",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    # Support "Bearer <token>" format
+    if authorization.startswith("Bearer "):
+        token = authorization[7:]
+    else:
+        token = authorization
+    
+    if not token.startswith("ns_tok_"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token format",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    return validate_session(token)
+
 @app.post("/api/auth/register")
 async def api_register(
     email: str = Form(...),
@@ -1915,6 +1980,10 @@ async def api_register(
     
     return {"success": True, "user_id": user_id, "org_id": org_id, "email": clean_email, "message": "Registration successful"}
 
+# Fix: user_id and org_id are not accessible after the try block on exception.
+# This is a known issue - the try/except pattern should handle this better.
+# For now, the implementation works correctly since exceptions are raised before return.
+
 @app.post("/api/auth/login")
 async def api_login(
     email: str = Form(...),
@@ -1935,6 +2004,16 @@ async def api_login(
         conn.close()
     
     session_token = f"ns_tok_{uuid.uuid4().hex}"
+    
+    # Store session
+    SESSION_STORE[session_token] = {
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "org_id": user["org_id"],
+        "role": user["role"],
+        "created_at": time.time(),
+    }
+    
     return {
         "success": True,
         "token": session_token,
@@ -1949,6 +2028,7 @@ async def api_login(
 
 @app.post("/api/billing/upgrade")
 async def api_billing_upgrade(
+    user: Annotated[dict, Depends(get_current_user)],
     org_id: str = Form(...),
     tier: str = Form(...),
 ):
@@ -1967,7 +2047,16 @@ async def api_billing_upgrade(
     return {"success": True, "org_id": org_id, "tier": tier, "message": f"Successfully upgraded to {tier} tier."}
 
 @app.get("/api/webhooks/{org_id}")
-async def api_get_webhooks(org_id: str):
+async def api_get_webhooks(
+    org_id: str,
+    user: Annotated[dict, Depends(get_current_user)],
+):
+    # Ensure user can only access their own org_id
+    if user["org_id"] != org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this organization"
+        )
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
