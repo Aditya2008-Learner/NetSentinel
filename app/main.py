@@ -2028,6 +2028,7 @@ async def api_login(
 
 @app.post("/api/billing/upgrade")
 async def api_billing_upgrade(
+    user: Annotated[dict, Depends(get_current_user)],
     org_id: str = Form(...),
     tier: str = Form(...),
 ):
@@ -2046,7 +2047,16 @@ async def api_billing_upgrade(
     return {"success": True, "org_id": org_id, "tier": tier, "message": f"Successfully upgraded to {tier} tier."}
 
 @app.get("/api/webhooks/{org_id}")
-async def api_get_webhooks(org_id: str):
+async def api_get_webhooks(
+    org_id: str,
+    user: Annotated[dict, Depends(get_current_user)],
+):
+    # Ensure user can only access their own org_id
+    if user["org_id"] != org_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to this organization"
+        )
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
