@@ -259,7 +259,7 @@ def init_db_conn(conn: sqlite3.Connection) -> None:
         VALUES ('ORG-DEFAULT', 'Default Organization', 'Pro', 'active')
         """
     )
-    default_pw_hash = "$2b$12$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW"
+    default_pw_hash = "134fd26031033b65dde1f42583437822$e205910a7ce1b66148b3194f4d53643612c67fd7333ecd6e730ed0b89c73e6d8"
     cursor.execute(
         """
         INSERT OR IGNORE INTO users (user_id, org_id, email, password_hash, full_name, role)
