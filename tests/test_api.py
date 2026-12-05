@@ -1108,3 +1108,17 @@ def test_auth_login_invalid_password():
     response = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'wrongpassword'})
     assert response.status_code == 401
     assert 'Invalid email or password' in response.json()['detail']
+
+
+def test_session_token_issued_on_login():
+    """Login endpoint must return a valid ns_tok_ session token."""
+    response = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'admin123'})
+    assert response.status_code == 200
+    data = response.json()
+    token = data.get('token')
+    assert token is not None
+    assert token.startswith('ns_tok_')
+    # Verify it is a valid format: ns_tok_ + 32 hex chars
+    hex_part = token[7:]  # Remove ns_tok_ prefix
+    assert len(hex_part) == 32, f"Expected 32 hex chars, got {len(hex_part)}"
+    int(hex_part, 16)  # Will raise if not valid hex

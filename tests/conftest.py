@@ -3,7 +3,7 @@
 import pytest
 import sqlite3
 from app.database import init_db_conn
-from app.main import app
+from app.main import app, SESSION_STORE
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -14,6 +14,14 @@ def initialize_database():
     init_db()
     yield
     # Cleanup not needed for SQLite file-based DB
+
+
+@pytest.fixture(scope="function", autouse=True)
+def clear_session_store():
+    """Clear session store before and after each test to ensure isolation."""
+    SESSION_STORE.clear()
+    yield
+    SESSION_STORE.clear()
 
 
 @pytest.fixture(scope="function")
