@@ -1089,3 +1089,22 @@ def test_api_topology():
 
 
 
+
+
+def test_auth_login_success():
+    """Admin login must succeed with correct credentials after password hash fix."""
+    response = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'admin123'})
+    assert response.status_code == 200
+    data = response.json()
+    assert data['success'] is True
+    assert 'token' in data
+    assert data['token'].startswith('ns_tok_')
+    assert data['user']['email'] == 'admin@netsentinel.internal'
+    assert data['user']['role'] == 'Owner'
+
+
+def test_auth_login_invalid_password():
+    """Login with wrong password must return 401."""
+    response = client.post('/api/auth/login', data={'email': 'admin@netsentinel.internal', 'password': 'wrongpassword'})
+    assert response.status_code == 401
+    assert 'Invalid email or password' in response.json()['detail']
